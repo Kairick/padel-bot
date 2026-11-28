@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from padel_bot.monitoring.matcher import plan_cycle
 from padel_bot.monitoring.models import (
     CyclePlan,
+    Feed,
     KnownMatch,
     ServiceState,
     Subscription,
@@ -320,3 +321,73 @@ def test_hour_range(venues):
     p = for_sub(run(venues, [sub], data))
     assert p is not None
     assert p.send == [("pp", MON_16), ("pp", dt("2026-09-21T17:30:00"))]
+
+
+# Group feed: every slot of one club, notified only on the nearest play days.
+
+
+def feed(*, days: int = 2, changed: datetime = LONG_AGO) -> Feed:
+    return Feed(id=1, chat_id=-100, venue_key="gp", days=days, changed_at=changed)
+
+
+TODAY_18 = "2026-09-15T18:00:00"
+TOMORROW_18 = "2026-09-16T18:00:00"
+TOMORROW_LATE = "2026-09-17T01:00:00"  # still tomorrow's play day
+DAY_AFTER_18 = "2026-09-17T18:00:00"
+
+
+def test_feed_notifies_freed_slots_of_nearest_days_only(venues):
+    data = {"gpa-eve": [slot(TODAY_18), slot(TOMORROW_18), slot(TOMORROW_LATE), slot(DAY_AFTER_18)]}
+    plan = run(venues, [feed()], data)
+
+    p = for_sub(plan)
+    assert p is not None
+    assert p.send == [("gp", dt(TODAY_18)), ("gp", dt(TOMORROW_18)), ("gp", dt(TOMORROW_LATE))]
+    assert p.insert == [("gp", dt(DAY_AFTER_18))]  # remembered: it won't look new tomorrow
+
+
+def test_feed_ignores_other_clubs_and_baselines_silently(venues):
+    data = {"pp1": [slot(TODAY_18)], "gpa-eve": [slot(TODAY_18)]}
+    plan = run(venues, [feed(changed=dt("2026-09-15T11:55:00"))], data)
+
+    p = for_sub(plan)
+    assert p is not None
+    assert p.reset_venues == {"gp"}
+    assert p.insert == [("gp", dt(TODAY_18))]
+    assert p.send == []
+
+
+def test_feed_known_slot_entering_nearest_days_is_not_notified(venues):
+    # Free for days: known from earlier cycles, now it became "tomorrow".
+    plan = run(
+        venues,
+        [feed()],
+        {"gpa-eve": [slot(TOMORROW_18)]},
+        known=known(dt(TOMORROW_18), venue="gp"),
+    )
+    assert for_sub(plan) is None
+
+
+def test_feed_slot_entering_booking_window_is_not_notified(venues):
+    # Grand Padel opened a new day: the service had never seen that far.
+    st = states(horizons={"gpa-day": "2026-09-15T13:00:00", "gpa-eve": "2026-09-15T13:00:00"})
+    plan = run(venues, [feed(days=7)], {"gpa-eve": [slot(TOMORROW_18)]}, st=st)
+
+    p = for_sub(plan)
+    assert p is not None
+    assert p.send == []
+    assert p.insert == [("gp", dt(TOMORROW_18))]
+
+
+def test_feed_released_again_far_ahead_is_remembered_silently(venues):
+    gone = NOW - timedelta(hours=2)
+    plan = run(
+        venues,
+        [feed()],
+        {"gpa-eve": [slot(DAY_AFTER_18), slot(TODAY_18)]},
+        known=known(dt(DAY_AFTER_18), dt(TODAY_18), gone_at=gone, venue="gp"),
+    )
+    p = for_sub(plan)
+    assert p is not None
+    assert p.clear_gone == [("gp", dt(DAY_AFTER_18))]
+    assert p.send == [("gp", dt(TODAY_18))]

@@ -207,8 +207,8 @@ async def test_subscription_deleted_before_send_gets_no_message(venues, store, m
     poller, _, _ = await freed_slot_setup(venues, store, bot)
     apply_cycle = store.apply_cycle
 
-    def apply_then_delete(plan, now):
-        apply_cycle(plan, now)
+    def apply_then_delete(plan, now, feed_plan=None):
+        apply_cycle(plan, now, feed_plan)
         store.delete_chat(7)  # the user deletes it right after the cycle's writes
 
     monkeypatch.setattr(store, "apply_cycle", apply_then_delete)
@@ -375,3 +375,58 @@ def test_notification_groups_days_and_clubs(venues, store):
         "Mon 17:00 · Grand Padel",
     ]
     assert all(len(b.callback_data.encode()) <= 64 for row in markup.inline_keyboard for b in row)
+
+
+class GroupBot(FakeBot):
+    async def me(self):
+        return MagicMock(username="padel_test_bot")
+
+
+FAR_GP = "2026-09-20T20:00:00"  # the booking window reaches this far: horizon for the feed
+
+
+async def test_group_feed_gets_freed_slots_of_nearest_days_with_link_buttons(venues, store):
+    store.set_feed(-100, "gp", 2, T0 - timedelta(hours=1))
+    bot = GroupBot()
+    clock = Clock(T0)
+    today, tomorrow, later = "2026-09-15T18:00:00", "2026-09-16T18:00:00", "2026-09-18T18:00:00"
+    client = FakeClient({"gpa-eve": [slot(today), slot(FAR_GP)], "pp1": [slot(today)]})
+    poller = make_poller(venues, store, bot, client, clock)
+    await poller.run_cycle()
+    assert bot.sent == []  # first cycle: snapshot only
+
+    # Courts get freed tomorrow and later; Padel Port isn't the feed's club.
+    client.data["gpa-eve"] = [slot(today), slot(tomorrow), slot(later), slot(FAR_GP)]
+    client.data["pp1"] = [slot(today), slot(tomorrow)]
+    clock.now += STEP
+    assert (await poller.run_cycle()).notified_chats == 1
+
+    chat_id, text, markup = bot.sent[0]
+    assert chat_id == -100
+    assert text == (
+        "🔔 <b>Освободились корты</b>\n\n<b>Среда, 16 сентября</b>\nGrand Padel: 18:00 (Court A)"
+    )
+    buttons = [b for row in markup.inline_keyboard for b in row]
+    assert [(b.text, b.url, b.callback_data) for b in buttons] == [
+        ("ср 18:00 · Grand Padel", "https://t.me/padel_test_bot?start=s_20260916_w_1_1800", None)
+    ]
+
+    clock.now += STEP
+    await poller.run_cycle()
+    assert len(bot.sent) == 1  # notified once; the later day stays silent
+
+
+async def test_group_feed_and_subscriptions_keep_separate_snapshots(venues, store):
+    store.set_feed(-100, "gp", 2, T0 - timedelta(hours=1))
+    store.create(chat_id=7, lang="ru", day=MON, hour_from=16, now=T0 - timedelta(hours=1))
+    bot = GroupBot()
+    clock = Clock(T0)
+    client = FakeClient({"pp1": [slot("2026-09-21T20:00:00")], "gpa-eve": [slot(FAR_GP)]})
+    poller = make_poller(venues, store, bot, client, clock)
+    await poller.run_cycle()
+
+    client.data["pp1"].append(slot("2026-09-21T16:00:00"))
+    client.data["gpa-eve"].append(slot("2026-09-15T18:00:00"))
+    clock.now += STEP
+    assert (await poller.run_cycle()).notified_chats == 2
+    assert sorted(chat for chat, _, _ in bot.sent) == [-100, 7]

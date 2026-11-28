@@ -11,6 +11,8 @@ Pure functions: no I/O, no clock. The rule, in short:
   got freed. Otherwise it has just entered the window and is remembered silently.
 - A known match that disappeared gets `gone_at`. If it comes back within FLAP_TIME, it's
   noise; if later, it's a new release and is notified again.
+- A watch may remember more than it notifies about (`notifies`, a group feed's nearest days):
+  freed slots outside that are remembered silently.
 """
 
 from collections.abc import Mapping, Sequence
@@ -22,8 +24,8 @@ from padel_bot.monitoring.models import (
     KnownMatch,
     MatchKey,
     ServiceState,
-    Subscription,
     SubscriptionPlan,
+    Watch,
 )
 from padel_bot.reservio.models import CourtSlot, RawSlot, Venue
 from padel_bot.reservio.service import court_slot, dedupe
@@ -48,7 +50,7 @@ def plan_cycle(
     *,
     venues: Sequence[Venue],
     results: Mapping[str, Sequence[RawSlot] | BaseException],
-    subscriptions: Sequence[Subscription],
+    subscriptions: Sequence[Watch],
     known: Mapping[int, Mapping[MatchKey, KnownMatch]],
     states: Mapping[str, ServiceState],
     cycle_started_at: datetime,
@@ -111,15 +113,15 @@ def plan_cycle(
             venue_known = {k: m for k, m in known.get(sub.id, {}).items() if k[0] == venue.key}
             for start in sorted(matches):
                 key = (venue.key, start)
-                too_close = start - now < LEAD_TIME
+                notify = start - now >= LEAD_TIME and sub.notifies(start, now)
                 match = venue_known.get(key)
                 if match is None:
                     in_window = sum(was_in_window(c, seen_by, states) for c in by_start[start])
                     freed = in_window >= sub.min_courts
-                    (p.send if freed and not too_close else p.insert).append(key)
+                    (p.send if freed and notify else p.insert).append(key)
                 elif match.gone_at is not None:
                     flapped = now - match.gone_at < FLAP_TIME
-                    (p.clear_gone if flapped or too_close else p.send).append(key)
+                    (p.clear_gone if flapped or not notify else p.send).append(key)
             for key, match in venue_known.items():
                 if key[1] not in matches and key[1] > now and match.gone_at is None:
                     p.set_gone.append(key)

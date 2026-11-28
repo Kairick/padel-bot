@@ -206,3 +206,39 @@ def test_cleanup(store):
 
     store.cleanup(dt("2026-09-22T06:00:00"), venue_keys={"pp", "gp"}, service_ids={"pp1"})
     assert [s.id for s in store.all()] == [weekly.id]
+
+
+def test_set_feed_keeps_unchanged_and_rebaselines_changed(store):
+    feed = store.set_feed(-100, "gp", 2, NOW)
+    assert feed is not None and store.feeds() == [feed]
+    assert store.has_watches() and not store.has_subscriptions()
+
+    store.apply_cycle(cycle(SubscriptionPlan(feed, insert=[("gp", START)])), NOW)
+    assert store.known_feed_matches() == {feed.id: {("gp", START): KnownMatch(None, None)}}
+    assert store.known_matches() == {}
+
+    assert store.set_feed(-100, "gp", 2, LATER) == feed  # restart with the same config
+    assert store.is_unchanged(feed)
+
+    changed = store.set_feed(-100, "gp", 1, LATER)
+    assert changed is not None and changed.changed_at == LATER and changed.id == feed.id
+    assert not store.is_unchanged(feed)
+
+    other = store.set_feed(-200, "gp", 1, LATER)
+    assert other is not None and store.feeds() == [other]
+    assert store.known_feed_matches() == {}  # cascade
+
+    assert store.set_feed(None, "gp", 1, LATER) is None
+    assert store.feeds() == [] and not store.has_watches()
+
+
+def test_feed_mark_notified_and_cleanup(store):
+    feed = store.set_feed(-100, "gp", 2, NOW)
+    assert feed is not None
+    store.mark_notified([(feed, [("gp", START)])], NOW)
+    assert store.known_feed_matches() == {feed.id: {("gp", START): KnownMatch(NOW, None)}}
+
+    store.cleanup(START, venue_keys={"gp"}, service_ids=set())
+    assert store.known_feed_matches() == {}  # past slot
+    store.cleanup(START, venue_keys={"pp"}, service_ids=set())
+    assert store.feeds() == []  # club removed from venues.yaml

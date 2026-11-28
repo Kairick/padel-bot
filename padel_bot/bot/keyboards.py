@@ -189,22 +189,28 @@ def day_keyboard(
 
 
 def notification_keyboard(
-    starts: list[tuple[Venue, date, datetime]], venues: list[Venue], today: date, lang: Lang
+    starts: list[tuple[Venue, date, datetime]],
+    venues: list[Venue],
+    today: date,
+    lang: Lang,
+    bot_username: str | None = None,
 ) -> InlineKeyboardMarkup:
-    """One button per freed time, leading to the usual slot view with booking links."""
+    """One button per freed time, leading to the usual slot view with booking links.
+
+    With `bot_username` (a group message) the buttons are links to the private chat.
+    """
     kb = InlineKeyboardBuilder()
     for venue, play_day, start in starts:
         if parse_day(encode_day(play_day), today) is None:
             continue  # beyond the days the bot shows: the slot view would reject it
-        kb.button(
-            text=f"{WEEKDAYS_SHORT[lang][play_day.weekday()]} {start:%H:%M} · {venue.name}",
-            callback_data=SlotCb(
-                day=encode_day(play_day),
-                rng=DEFAULT_RANGE,
-                v=venues.index(venue),
-                hm=f"{start:%H%M}",
-            ),
+        text = f"{WEEKDAYS_SHORT[lang][play_day.weekday()]} {start:%H:%M} · {venue.name}"
+        data = SlotCb(
+            day=encode_day(play_day), rng=DEFAULT_RANGE, v=venues.index(venue), hm=f"{start:%H%M}"
         )
+        if bot_username is None:
+            kb.button(text=text, callback_data=data)
+        else:
+            kb.button(text=text, url=start_link(bot_username, data))
     kb.adjust(2)
     return kb.as_markup()
 

@@ -1,4 +1,5 @@
-"""Background polling of Reservio for subscriptions: schedule, requests, notifications."""
+"""Background polling of Reservio for subscriptions and group feeds: schedule, requests,
+notifications."""
 
 import asyncio
 import logging
@@ -18,7 +19,7 @@ from aiogram.types import InlineKeyboardMarkup
 
 from padel_bot.domain import TZ, Lang, current_play_day
 from padel_bot.monitoring.matcher import plan_cycle
-from padel_bot.monitoring.models import CyclePlan, FreedTime, MatchKey, SubscriptionPlan
+from padel_bot.monitoring.models import CyclePlan, Feed, FreedTime, MatchKey, SubscriptionPlan
 from padel_bot.monitoring.store import SubscriptionStore
 from padel_bot.reservio.client import ReservioClient, ReservioError
 from padel_bot.reservio.models import RawSlot, Venue
@@ -37,9 +38,11 @@ MAX_TIMES_PER_MESSAGE = 20
 # Errors after which the chat can't receive messages anymore.
 GONE_CHAT_ERRORS = ("chat not found", "user is deactivated", "bot was blocked")
 
-# Texts and buttons belong to the bot: (freed times, venues, hidden count, today, lang).
+# Texts and buttons belong to the bot: (freed times, venues, hidden count, today, lang, bot
+# username for the buttons of a group message or None in a private chat).
 type NotificationRenderer = Callable[
-    [list[FreedTime], list[Venue], int, date, Lang], tuple[str, InlineKeyboardMarkup]
+    [list[FreedTime], list[Venue], int, date, Lang, str | None],
+    tuple[str, InlineKeyboardMarkup],
 ]
 
 
@@ -116,7 +119,7 @@ class Poller:
             venue_keys={v.key for v in self._venues},
             service_ids={s.id for v in self._venues for c in v.courts for s in c.services},
         )
-        if not self._store.has_subscriptions():
+        if not self._store.has_watches():
             return CycleOutcome(ok=True)
 
         results = await self._fetch(cycle_started_at)
@@ -133,17 +136,25 @@ class Poller:
         # Subscriptions are read after the responses: a change made during the requests has
         # changed_at later than cycle_started_at and gets re-baselined, not notified.
         now = self._clock()
-        plan = plan_cycle(
-            venues=self._venues,
-            results=results,
-            subscriptions=self._store.all(),
-            known=self._store.known_matches(),
-            states=self._store.poll_state(),
-            cycle_started_at=cycle_started_at,
-            now=now,
+        states = self._store.poll_state()
+        # Feeds are planned apart: their ids and known matches live in their own tables.
+        plan, feed_plan = (
+            plan_cycle(
+                venues=self._venues,
+                results=results,
+                subscriptions=watches,
+                known=known,
+                states=states,
+                cycle_started_at=cycle_started_at,
+                now=now,
+            )
+            for watches, known in (
+                (self._store.all(), self._store.known_matches()),
+                (self._store.feeds(), self._store.known_feed_matches()),
+            )
         )
-        self._store.apply_cycle(plan, now)
-        notified = await self._notify(plan)
+        self._store.apply_cycle(plan, now, feed_plan)
+        notified = await self._notify(plan) + await self._notify(feed_plan)
         log.info(
             "monitor: cycle done, %d services, %d failed, %d clubs ok, %d chats notified",
             len(results),
@@ -182,7 +193,10 @@ class Poller:
                 continue
             lang = max(live, key=lambda sp: sp.subscription.changed_at).subscription.lang
             keys = {key for sp in live for key in sp.send}
-            text, markup = self.render(keys, plan, lang)
+            # A group message can't open booking screens in place: buttons are private links.
+            in_group = any(isinstance(sp.subscription, Feed) for sp in live)
+            bot_username = (await self._bot.me()).username if in_group else None
+            text, markup = self.render(keys, plan, lang, bot_username)
             if await self._send(chat_id, text, markup):
                 self._store.mark_notified(
                     [(sp.subscription, sp.send) for sp in live], self._clock()
@@ -191,7 +205,7 @@ class Poller:
         return notified
 
     def render(
-        self, keys: set[MatchKey], plan: CyclePlan, lang: Lang
+        self, keys: set[MatchKey], plan: CyclePlan, lang: Lang, bot_username: str | None = None
     ) -> tuple[str, InlineKeyboardMarkup]:
         order = {v.key: i for i, v in enumerate(self._venues)}
         venue_by_key = {v.key: v for v in self._venues}
@@ -206,7 +220,8 @@ class Poller:
         # The text is grouped by day and club, buttons follow the same order.
         starts.sort(key=lambda item: (item[1], order[item[0].key], item[2]))
         hidden = len(ordered) - len(shown)
-        return self._render(starts, self._venues, hidden, current_play_day(self._clock()), lang)
+        today = current_play_day(self._clock())
+        return self._render(starts, self._venues, hidden, today, lang, bot_username)
 
     async def _send(self, chat_id: int, text: str, markup: InlineKeyboardMarkup) -> bool:
         for attempt in range(2):

@@ -60,6 +60,40 @@ class Subscription:
     def watches_venue(self, venue_key: str) -> bool:
         return self.venue_key is None or self.venue_key == venue_key
 
+    def notifies(self, start: datetime, now: datetime) -> bool:
+        return True
+
+
+@dataclass(frozen=True, slots=True)
+class Feed:
+    """A group chat that hears about every freed court of one club on the nearest play days.
+
+    It matches every start, so its snapshot covers the whole booking window: a slot that has
+    been free for days doesn't look new when it moves into the notified days. Configured by
+    env (`GROUP_FEED_*`), not by users.
+    """
+
+    id: int
+    chat_id: int
+    venue_key: str
+    days: int  # today and the next days - 1 play days are notified
+    changed_at: datetime
+    lang: Lang = "ru"
+    min_courts: int = 1
+
+    def matches(self, start: datetime) -> bool:
+        return True
+
+    def watches_venue(self, venue_key: str) -> bool:
+        return venue_key == self.venue_key
+
+    def notifies(self, start: datetime, now: datetime) -> bool:
+        return current_play_day(start) < current_play_day(now) + timedelta(days=self.days)
+
+
+# Who the monitor notifies: a user's subscription or a group feed.
+type Watch = Subscription | Feed
+
 
 @dataclass(frozen=True, slots=True)
 class KnownMatch:
@@ -76,7 +110,7 @@ class ServiceState:
 
 @dataclass(slots=True)
 class SubscriptionPlan:
-    subscription: Subscription
+    subscription: Watch
     reset_venues: set[str] = field(default_factory=set)  # forget all matches of these clubs
     insert: list[MatchKey] = field(default_factory=list)  # remember silently
     set_gone: list[MatchKey] = field(default_factory=list)

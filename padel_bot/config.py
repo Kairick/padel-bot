@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     monitor_enabled: bool = True
     # At least a minute: each cycle sends a request per court service to Reservio.
     monitor_interval_seconds: Annotated[int, Field(ge=60)] = 600
+    # A group that gets every freed court of one club on the nearest play days (today and
+    # tomorrow by default). Unset: no group feed. Chat ids of groups are negative.
+    group_feed_chat_id: int | None = None
+    group_feed_venue: str = "grand_padel"
+    group_feed_days: Annotated[int, Field(ge=1, le=7)] = 2
 
     @field_validator("admin_ids", mode="before")
     @classmethod

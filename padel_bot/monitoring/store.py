@@ -1,4 +1,4 @@
-"""Subscriptions, their known matches and per-service polling state in SQLite.
+"""Subscriptions, group feeds, their known matches and per-service polling state in SQLite.
 
 All timestamps are stored as ISO strings in the Batumi timezone, so they compare as text.
 """
@@ -10,7 +10,15 @@ from dataclasses import replace
 from datetime import date, datetime
 
 from padel_bot.domain import TZ, Lang, current_play_day
-from padel_bot.monitoring.models import CyclePlan, KnownMatch, MatchKey, ServiceState, Subscription
+from padel_bot.monitoring.models import (
+    CyclePlan,
+    Feed,
+    KnownMatch,
+    MatchKey,
+    ServiceState,
+    Subscription,
+    Watch,
+)
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +55,21 @@ CREATE TABLE IF NOT EXISTS subscription_matches (
     gone_at TEXT,
     PRIMARY KEY (subscription_id, venue_key, slot_start)
 );
+CREATE TABLE IF NOT EXISTS feeds (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL UNIQUE,
+    venue_key TEXT NOT NULL,
+    days INTEGER NOT NULL CHECK (days >= 1),
+    changed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feed_matches (
+    feed_id INTEGER NOT NULL REFERENCES feeds (id) ON DELETE CASCADE,
+    venue_key TEXT NOT NULL,
+    slot_start TEXT NOT NULL,
+    notified_at TEXT,
+    gone_at TEXT,
+    PRIMARY KEY (feed_id, venue_key, slot_start)
+);
 CREATE TABLE IF NOT EXISTS poll_state (
     service_id TEXT PRIMARY KEY,
     venue_key TEXT NOT NULL,
@@ -74,6 +97,18 @@ def ts(moment: datetime) -> str:
 
 def parse_ts(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
+
+
+def _tables(watch: Watch) -> tuple[str, str, str]:
+    """(table of the watch, table of its matches, column of the matches table pointing to it)."""
+    if isinstance(watch, Feed):
+        return "feeds", "feed_matches", "feed_id"
+    return "subscriptions", "subscription_matches", "subscription_id"
+
+
+def _feed(row: tuple) -> Feed:
+    id_, chat_id, venue_key, days, changed_at = row
+    return Feed(id_, chat_id, venue_key, days, datetime.fromisoformat(changed_at))
 
 
 def _subscription(row: tuple) -> Subscription:
@@ -197,6 +232,39 @@ class SubscriptionStore:
     def has_subscriptions(self) -> bool:
         return self._db.execute("SELECT 1 FROM subscriptions LIMIT 1").fetchone() is not None
 
+    def has_watches(self) -> bool:
+        """True if the monitor has anyone to notify: subscriptions or group feeds."""
+        sql = "SELECT 1 FROM subscriptions UNION ALL SELECT 1 FROM feeds LIMIT 1"
+        return self._db.execute(sql).fetchone() is not None
+
+    # Group feeds
+
+    def feeds(self) -> list[Feed]:
+        rows = self._db.execute("SELECT id, chat_id, venue_key, days, changed_at FROM feeds")
+        return [_feed(row) for row in rows]
+
+    def set_feed(
+        self, chat_id: int | None, venue_key: str, days: int, now: datetime | None = None
+    ) -> Feed | None:
+        """Make the stored feed match the config: one group, or none when `chat_id` is None.
+
+        An unchanged config keeps the feed and its snapshot; a changed one re-baselines it.
+        """
+        now = now or datetime.now(TZ)
+        with self._db:
+            if chat_id is None:
+                self._db.execute("DELETE FROM feeds")
+                return None
+            self._db.execute("DELETE FROM feeds WHERE chat_id <> ?", (chat_id,))
+            self._db.execute(
+                "INSERT INTO feeds (chat_id, venue_key, days, changed_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (chat_id) DO UPDATE SET venue_key = excluded.venue_key, "
+                "days = excluded.days, changed_at = excluded.changed_at "
+                "WHERE venue_key <> excluded.venue_key OR days <> excluded.days",
+                (chat_id, venue_key, days, ts(now)),
+            )
+        return self.feeds()[0]
+
     def set_lang(self, chat_id: int, lang: Lang) -> None:
         # Doesn't touch changed_at: a language switch must not re-baseline matches.
         with self._db:
@@ -217,20 +285,26 @@ class SubscriptionStore:
             cur = self._db.execute("DELETE FROM subscriptions WHERE chat_id = ?", (chat_id,))
         return cur.rowcount
 
-    def is_unchanged(self, sub: Subscription) -> bool:
-        """True if `sub` still exists and nobody changed it since it was read."""
+    def is_unchanged(self, watch: Watch) -> bool:
+        """True if `watch` still exists and nobody changed it since it was read."""
+        table, _, _ = _tables(watch)
         row = self._db.execute(
-            "SELECT changed_at FROM subscriptions WHERE id = ?", (sub.id,)
+            f"SELECT changed_at FROM {table} WHERE id = ?", (watch.id,)
         ).fetchone()
-        return row is not None and row[0] == ts(sub.changed_at)
+        return row is not None and row[0] == ts(watch.changed_at)
 
     # Polling
 
     def known_matches(self) -> dict[int, dict[MatchKey, KnownMatch]]:
+        return self._known("subscription_matches", "subscription_id")
+
+    def known_feed_matches(self) -> dict[int, dict[MatchKey, KnownMatch]]:
+        return self._known("feed_matches", "feed_id")
+
+    def _known(self, table: str, owner: str) -> dict[int, dict[MatchKey, KnownMatch]]:
         result: dict[int, dict[MatchKey, KnownMatch]] = {}
         rows = self._db.execute(
-            "SELECT subscription_id, venue_key, slot_start, notified_at, gone_at "
-            "FROM subscription_matches"
+            f"SELECT {owner}, venue_key, slot_start, notified_at, gone_at FROM {table}"
         )
         for sub_id, venue_key, start, notified_at, gone_at in rows:
             key = (venue_key, datetime.fromisoformat(start))
@@ -248,34 +322,38 @@ class SubscriptionStore:
             for service_id, venue_key, last_ok_at, horizon in rows
         }
 
-    def apply_cycle(self, plan: CyclePlan, now: datetime) -> None:
+    def apply_cycle(
+        self, plan: CyclePlan, now: datetime, feed_plan: CyclePlan | None = None
+    ) -> None:
         """Write everything a cycle decided silently, in one transaction.
 
-        A subscription changed while the cycle was running is skipped: its next cycle
-        re-baselines it anyway.
+        `feed_plan` is the same cycle planned for group feeds; poll state is taken from `plan`.
+        A watch changed while the cycle was running is skipped: its next cycle re-baselines it
+        anyway.
         """
         with self._db:
-            for sp in plan.subscriptions:
+            for sp in plan.subscriptions + (feed_plan.subscriptions if feed_plan else []):
                 if not self.is_unchanged(sp.subscription):
                     continue
+                _, table, owner = _tables(sp.subscription)
                 sub_id = sp.subscription.id
                 self._db.executemany(
-                    "DELETE FROM subscription_matches WHERE subscription_id = ? AND venue_key = ?",
+                    f"DELETE FROM {table} WHERE {owner} = ? AND venue_key = ?",
                     [(sub_id, venue_key) for venue_key in sp.reset_venues],
                 )
                 self._db.executemany(
-                    "INSERT INTO subscription_matches (subscription_id, venue_key, slot_start) "
+                    f"INSERT INTO {table} ({owner}, venue_key, slot_start) "
                     "VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                     self._keys(sub_id, sp.insert),
                 )
                 self._db.executemany(
-                    "UPDATE subscription_matches SET gone_at = ? "
-                    "WHERE subscription_id = ? AND venue_key = ? AND slot_start = ?",
+                    f"UPDATE {table} SET gone_at = ? "
+                    f"WHERE {owner} = ? AND venue_key = ? AND slot_start = ?",
                     [(ts(now), *key) for key in self._keys(sub_id, sp.set_gone)],
                 )
                 self._db.executemany(
-                    "UPDATE subscription_matches SET gone_at = NULL "
-                    "WHERE subscription_id = ? AND venue_key = ? AND slot_start = ?",
+                    f"UPDATE {table} SET gone_at = NULL "
+                    f"WHERE {owner} = ? AND venue_key = ? AND slot_start = ?",
                     self._keys(sub_id, sp.clear_gone),
                 )
             self._db.executemany(
@@ -290,16 +368,17 @@ class SubscriptionStore:
             )
 
     def mark_notified(
-        self, sent: Iterable[tuple[Subscription, Collection[MatchKey]]], now: datetime
+        self, sent: Iterable[tuple[Watch, Collection[MatchKey]]], now: datetime
     ) -> None:
         with self._db:
             for sub, keys in sent:
                 if not self.is_unchanged(sub):
                     continue
+                _, table, owner = _tables(sub)
                 self._db.executemany(
-                    "INSERT INTO subscription_matches "
-                    "(subscription_id, venue_key, slot_start, notified_at) VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT (subscription_id, venue_key, slot_start) DO UPDATE SET "
+                    f"INSERT INTO {table} "
+                    f"({owner}, venue_key, slot_start, notified_at) VALUES (?, ?, ?, ?) "
+                    f"ON CONFLICT ({owner}, venue_key, slot_start) DO UPDATE SET "
                     "notified_at = excluded.notified_at, gone_at = NULL",
                     [(*key, ts(now)) for key in self._keys(sub.id, keys)],
                 )
@@ -320,14 +399,21 @@ class SubscriptionStore:
                     "monitor: deleting subscription %d for removed club %s", sub_id, venue_key
                 )
                 self._db.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
+            # The config check at startup (main.py) makes this rare: venues.yaml changed alone.
+            cur = self._db.execute(
+                f"DELETE FROM feeds WHERE venue_key NOT IN ({venue_marks})", tuple(venue_keys)
+            )
+            if cur.rowcount:
+                log.warning("monitor: deleted a group feed for a removed club")
             self._db.execute(
                 f"DELETE FROM poll_state WHERE service_id NOT IN ({service_marks})",
                 tuple(service_ids),
             )
-            self._db.execute(
-                "DELETE FROM subscription_matches WHERE slot_start <= ?",
-                (ts(now.replace(microsecond=0)),),
-            )
+            for table in ("subscription_matches", "feed_matches"):
+                self._db.execute(
+                    f"DELETE FROM {table} WHERE slot_start <= ?",
+                    (ts(now.replace(microsecond=0)),),
+                )
 
     def _drop_expired(self, now: datetime) -> None:
         """A date subscription lives until 06:00 after its play day. Call inside a transaction."""

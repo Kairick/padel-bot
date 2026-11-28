@@ -135,6 +135,11 @@ async def main() -> None:
     salt = settings.stats_salt.get_secret_value() if settings.stats_salt else None
     stats = Stats(db, salt)
     subscriptions = SubscriptionStore(db)
+    if settings.group_feed_venue not in {v.key for v in venues}:
+        raise ValueError(f"GROUP_FEED_VENUE: no club {settings.group_feed_venue!r} in venues")
+    subscriptions.set_feed(
+        settings.group_feed_chat_id, settings.group_feed_venue, settings.group_feed_days
+    )
     dp = build_dispatcher(stats)
     admin_ids = frozenset(settings.admin_ids)
     monitor: asyncio.Task[None] | None = None

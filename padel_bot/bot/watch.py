@@ -63,12 +63,20 @@ TOGGLES = ("kind", "len", "club", "courts")
 
 
 def notification_message(
-    freed: list[FreedTime], venues: list[Venue], hidden: int, today: date, lang: Lang
+    freed: list[FreedTime],
+    venues: list[Venue],
+    hidden: int,
+    today: date,
+    lang: Lang,
+    bot_username: str | None = None,
 ) -> tuple[str, InlineKeyboardMarkup]:
-    """Text and buttons of a freed-courts notification; the monitor sends it."""
+    """Text and buttons of a freed-courts notification; the monitor sends it.
+
+    With `bot_username` (a group feed) the buttons open the slot in the private chat.
+    """
     text = render_notification(freed, venues, hidden, lang)
     starts = [(venue, day, start) for venue, day, start, _ in freed]
-    return text, notification_keyboard(starts, venues, today, lang)
+    return text, notification_keyboard(starts, venues, today, lang, bot_username)
 
 
 def hour_label(hour: int) -> str:
