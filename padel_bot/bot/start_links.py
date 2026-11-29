@@ -15,6 +15,7 @@ from padel_bot.bot.browse import cmd_start, slot_view
 from padel_bot.bot.common import lang_of, private_router
 from padel_bot.bot.i18n import t
 from padel_bot.bot.keyboards import (
+    FeedSlotCb,
     SlotCb,
     WatchDayCb,
     is_start_link,
@@ -31,6 +32,7 @@ start_links_router = private_router("start_links")
 
 
 @start_links_router.message(CommandStart(deep_link=True, magic=is_start_link(SlotCb)))
+@start_links_router.message(CommandStart(deep_link=True, magic=is_start_link(FeedSlotCb)))
 async def open_slot_link(
     message: Message,
     command: CommandObject,
@@ -38,10 +40,10 @@ async def open_slot_link(
     stats: Stats,
     slot_limiter: RateLimiter,
 ) -> None:
-    """A slot button of a group message: its booking links."""
+    """A slot button of a group message (day view or feed): its booking links."""
     user = message.from_user
     lang = lang_of(user)
-    data = parse_start_link(command.args, SlotCb)
+    data = parse_start_link(command.args, SlotCb) or parse_start_link(command.args, FeedSlotCb)
     day = parse_day(data.day, current_play_day()) if data else None
     if user is None or data is None or day is None or not 0 <= data.v < len(availability.venues):
         # An old group message (the day has passed) or garbage: start over.
@@ -50,7 +52,7 @@ async def open_slot_link(
     if not slot_limiter.allow(user.id):
         await message.answer(t(lang, "too_many_requests"))
         return
-    stats.track_event("slot_link")
+    stats.track_event("feed_link" if isinstance(data, FeedSlotCb) else "slot_link")
     text, markup = await slot_view(availability, stats, data, day, user.id, lang)
     await message.answer(text, reply_markup=markup)
 

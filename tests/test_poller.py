@@ -55,8 +55,9 @@ def store(tmp_path):
     db.close()
 
 
-def make_poller(venues, store, bot=None, client=None, clock=None, sleeps=None):
+def make_poller(venues, store, bot=None, client=None, clock=None, sleeps=None, feed_sent=None):
     sleeps = sleeps if sleeps is not None else []
+    feed_sent = feed_sent if feed_sent is not None else []
 
     async def sleep(seconds: float) -> None:
         sleeps.append(seconds)
@@ -67,6 +68,7 @@ def make_poller(venues, store, bot=None, client=None, clock=None, sleeps=None):
         venues,
         store,
         render=notification_message,
+        on_feed_sent=feed_sent.append,
         clock=clock or Clock(T0),
         sleep=sleep,
     )
@@ -391,7 +393,8 @@ async def test_group_feed_gets_freed_slots_of_nearest_days_with_link_buttons(ven
     clock = Clock(T0)
     today, tomorrow, later = "2026-09-15T18:00:00", "2026-09-16T18:00:00", "2026-09-18T18:00:00"
     client = FakeClient({"gpa-eve": [slot(today), slot(FAR_GP)], "pp1": [slot(today)]})
-    poller = make_poller(venues, store, bot, client, clock)
+    feed_sent: list[int] = []
+    poller = make_poller(venues, store, bot, client, clock, feed_sent=feed_sent)
     await poller.run_cycle()
     assert bot.sent == []  # first cycle: snapshot only
 
@@ -408,12 +411,13 @@ async def test_group_feed_gets_freed_slots_of_nearest_days_with_link_buttons(ven
     )
     buttons = [b for row in markup.inline_keyboard for b in row]
     assert [(b.text, b.url, b.callback_data) for b in buttons] == [
-        ("ср 18:00 · Grand Padel", "https://t.me/padel_test_bot?start=s_20260916_w_1_1800", None)
+        ("ср 18:00 · Grand Padel", "https://t.me/padel_test_bot?start=f_20260916_w_1_1800", None)
     ]
 
     clock.now += STEP
     await poller.run_cycle()
     assert len(bot.sent) == 1  # notified once; the later day stays silent
+    assert feed_sent == [1]  # one freed slot posted, counted in stats
 
 
 async def test_group_feed_and_subscriptions_keep_separate_snapshots(venues, store):
@@ -422,7 +426,8 @@ async def test_group_feed_and_subscriptions_keep_separate_snapshots(venues, stor
     bot = GroupBot()
     clock = Clock(T0)
     client = FakeClient({"pp1": [slot("2026-09-21T20:00:00")], "gpa-eve": [slot(FAR_GP)]})
-    poller = make_poller(venues, store, bot, client, clock)
+    feed_sent: list[int] = []
+    poller = make_poller(venues, store, bot, client, clock, feed_sent=feed_sent)
     await poller.run_cycle()
 
     client.data["pp1"].append(slot("2026-09-21T16:00:00"))
@@ -430,3 +435,4 @@ async def test_group_feed_and_subscriptions_keep_separate_snapshots(venues, stor
     clock.now += STEP
     assert (await poller.run_cycle()).notified_chats == 2
     assert sorted(chat for chat, _, _ in bot.sent) == [-100, 7]
+    assert feed_sent == [1]  # the private notification isn't a feed one

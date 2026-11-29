@@ -82,6 +82,7 @@ class Poller:
         interval_seconds: float = 600,
         *,
         render: NotificationRenderer,
+        on_feed_sent: Callable[[int], None] = lambda count: None,
         jitter_seconds: float = JITTER_SECONDS,
         clock: Callable[[], datetime] = lambda: datetime.now(TZ),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -91,6 +92,7 @@ class Poller:
         self._venues = venues
         self._store = store
         self._render = render
+        self._on_feed_sent = on_feed_sent  # number of freed slots posted to a group feed
         self._interval = interval_seconds
         self._jitter = jitter_seconds
         self._clock = clock
@@ -202,6 +204,8 @@ class Poller:
                     [(sp.subscription, sp.send) for sp in live], self._clock()
                 )
                 notified += 1
+                if in_group:
+                    self._on_feed_sent(len(keys))
         return notified
 
     def render(

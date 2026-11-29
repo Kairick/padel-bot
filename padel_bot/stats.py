@@ -59,13 +59,16 @@ EVENT_LABELS = {
 }
 # Actions that come from group messages. Slot and Watch links are opened in the private chat
 # (a group button can't tell the bot it was pressed), so they are counted there: slot_link
-# on top of slot_view, which stays the total.
+# on top of slot_view, which stays the total. feed_link is slot_link from a group feed message;
+# feed_sent counts freed slots the monitor posted to the feed.
 GROUP_EVENT_LABELS = {
     "group_start": "открыли бота",
     "group_day_view": "смотрели день",
     "group_refresh": "обновляли",
     "slot_link": "перешли к времени",
     "watch_link": "перешли к подписке",
+    "feed_sent": "лента: слотов отправлено",
+    "feed_link": "лента: перешли к слоту",
 }
 GROUP_PREFIX = "group_"
 
@@ -138,14 +141,21 @@ class Stats:
             log.exception("stats: failed to track user")
 
     def track_event(
-        self, event: str, *, venue: str = "", hour: int = -1, now: datetime | None = None
+        self,
+        event: str,
+        *,
+        venue: str = "",
+        hour: int = -1,
+        count: int = 1,
+        now: datetime | None = None,
     ) -> None:
         try:
             with self._db:
                 self._db.execute(
-                    "INSERT INTO events (day, event, venue, hour, count) VALUES (?, ?, ?, ?, 1) "
-                    "ON CONFLICT (day, event, venue, hour) DO UPDATE SET count = count + 1",
-                    (local_date(now).isoformat(), event, venue, hour),
+                    "INSERT INTO events (day, event, venue, hour, count) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT (day, event, venue, hour) DO UPDATE SET "
+                    "count = count + excluded.count",
+                    (local_date(now).isoformat(), event, venue, hour, count),
                 )
         except sqlite3.Error:
             log.exception("stats: failed to track event")

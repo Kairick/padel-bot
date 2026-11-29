@@ -10,6 +10,7 @@ from padel_bot.bot import browse, start_links
 from padel_bot.bot.i18n import t
 from padel_bot.bot.keyboards import (
     DayCb,
+    FeedSlotCb,
     SlotCb,
     WatchDayCb,
     encode_day,
@@ -230,6 +231,23 @@ async def test_slot_link_opens_the_slot_in_private_chat(venues):
     assert message.answer.await_args.args[0].startswith(t("ru", "slot_taken"))
 
 
+async def test_feed_link_opens_the_slot_and_is_counted_apart(venues):
+    events: list[str] = []
+    availability = make_availability(venues, events)
+    message = private_message()
+    data = FeedSlotCb(**slot_cb(today()).model_dump())
+    command = CommandObject(command="start", args=link_args(data))
+    assert command.args.startswith("f_")
+    assert parse_start_link(command.args, SlotCb) is None
+
+    stats = MagicMock()
+    await start_links.open_slot_link(message, command, availability, stats, RateLimiter(10, 60))
+
+    availability.get_availability.assert_awaited()
+    stats.track_event.assert_called_once_with("feed_link")
+    assert message.answer.await_args.args[0].startswith(t("ru", "slot_taken"))
+
+
 async def test_bad_slot_link_starts_over(venues):
     for args in ("s_garbage", link_args(slot_cb("20000101")), link_args(slot_cb(today(), v=9))):
         availability = make_availability(venues, [])
@@ -296,6 +314,8 @@ async def test_deep_links_reach_their_handlers():
     slot = link_args(slot_cb(today()))
     hours = link_args(WatchDayCb(day=today(), rng="w"))
     assert await handled_by(start_links.start_links_router, slot) is start_links.open_slot_link
+    feed = link_args(FeedSlotCb(**slot_cb(today()).model_dump()))
+    assert await handled_by(start_links.start_links_router, feed) is start_links.open_slot_link
     assert await handled_by(start_links.start_links_router, hours) is start_links.open_watch_link
     for plain in (None, "anything"):
         assert await handled_by(start_links.start_links_router, plain) is None

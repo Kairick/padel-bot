@@ -155,6 +155,7 @@ async def main() -> None:
                 subscriptions,
                 settings.monitor_interval_seconds,
                 render=notification_message,
+                on_feed_sent=lambda count: stats.track_event("feed_sent", count=count),
             )
             monitor = asyncio.create_task(poller.run(), name="monitor")
         polling = dp.start_polling(

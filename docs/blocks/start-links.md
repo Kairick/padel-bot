@@ -5,13 +5,13 @@
 
 ## Interface
 - `start_links_router` — private chats only; included first by `main.py`, so browse's plain `/start` never sees a known link.
-- `/start s_<day>_<rng>_<v>_<hm>` (`open_slot_link`) — slot view with booking links; bad or outdated link → welcome + day picker.
+- `/start s_<day>_<rng>_<v>_<hm>` (`open_slot_link`) — slot view with booking links; bad or outdated link → welcome + day picker. `f_…` (`FeedSlotCb`, a group feed message) — the same, counted as `feed_link`.
 - `/start wh_<day>_<rng>` (`open_watch_link`) — hour grid of that day; bad or outdated link → `/watch`.
 
 ## Owns
 - External effects: a slot link creates Reservio draft orders, through browse `slot_view`.
 - In-memory: nothing; uses the injected `slot_limiter` (20/min, shared with slot taps).
-- Stats: counts `slot_link` / `watch_link` (through [stats](stats.md) `track_event`).
+- Stats: counts `slot_link` / `feed_link` / `watch_link` (through [stats](stats.md) `track_event`).
 
 ## Depends on
 - [browse](browse.md) — `slot_view`, `cmd_start` (fallback screen).

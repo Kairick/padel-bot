@@ -12,7 +12,7 @@
 
 ## Owns
 - Persistent: tables `daily_users` (day, user_hash, lang), `daily_groups` (day, chat_hash) and `events` (day, event, venue, hour, count) in the shared SQLite file.
-- Contracts: event names `start`, `day_view`, `refresh`, `slot_view`, `watch_created`, `watch_deleted`, `feedback` (`EVENT_LABELS`); group ones `group_start`, `group_day_view`, `group_refresh`, `slot_link`, `watch_link` (`GROUP_EVENT_LABELS`).
+- Contracts: event names `start`, `day_view`, `refresh`, `slot_view`, `watch_created`, `watch_deleted`, `feedback` (`EVENT_LABELS`); group ones `group_start`, `group_day_view`, `group_refresh`, `slot_link`, `watch_link`, `feed_sent` (freed slots posted to the group feed, from the monitor via `Poller(on_feed_sent=...)`), `feed_link` (`GROUP_EVENT_LABELS`).
 
 ## Depends on
 - SQLite connection from `padel_bot/db.py` (shared with [subscriptions](subscriptions.md)).
@@ -26,6 +26,6 @@
 - `tests/test_stats.py` — periods, aggregation, salt never stored, no-salt mode, empty summary, groups and group events, middleware; also hosts `db.py` and `Settings` tests.
 
 ## Notes
-- A tap on a group URL button never reaches the bot: `slot_link` / `watch_link` are counted when the private chat opens the link, so taps of people who never press Start are lost (owner, 2026-11-04). `slot_link` comes on top of `slot_view`, which stays the total.
+- A tap on a group URL button never reaches the bot: `slot_link` / `watch_link` are counted when the private chat opens the link, so taps of people who never press Start are lost (owner, 2026-11-04). `slot_link` and `feed_link` come on top of `slot_view`, which stays the total.
 - Event names are free strings passed by callers; a typo silently creates a new counter *(inferred)*.
 - Mixes storage, aiogram middleware and admin presentation in one module.

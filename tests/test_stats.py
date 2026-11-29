@@ -146,6 +146,9 @@ def test_group_events_and_groups(tmp_path):
     stats.track_group(-200, now=at(10))  # 10 days ago: in 30d, not in 7d
     stats.track_event("group_day_view", now=at(20))
     stats.track_event("slot_link", now=at(20))
+    stats.track_event("feed_sent", count=3, now=at(20))
+    stats.track_event("feed_sent", count=2, now=at(20))
+    stats.track_event("feed_link", now=at(20))
 
     s = stats.summary(now=NOW)
     assert (s.groups_7d, s.groups_30d) == (1, 2)
@@ -153,6 +156,8 @@ def test_group_events_and_groups(tmp_path):
     text = format_summary(s, {})
     assert "групп: 1 · за 30 дней 2" in text
     assert "перешли к времени: 1" in text
+    assert "лента: слотов отправлено: 5" in text
+    assert "лента: перешли к слоту: 1" in text
 
 
 async def test_middleware_counts_groups_not_private_chats(tmp_path):

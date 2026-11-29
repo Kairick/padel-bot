@@ -39,6 +39,10 @@ class SlotCb(CallbackData, prefix="s"):
     hm: str  # HHMM of slot start
 
 
+class FeedSlotCb(SlotCb, prefix="f"):
+    """A slot button of a group feed message: the same slot view, counted apart in stats."""
+
+
 class WatchDayCb(CallbackData, prefix="wh"):
     """Hour grid of a day: the first step of a subscription."""
 
@@ -197,7 +201,7 @@ def notification_keyboard(
 ) -> InlineKeyboardMarkup:
     """One button per freed time, leading to the usual slot view with booking links.
 
-    With `bot_username` (a group message) the buttons are links to the private chat.
+    With `bot_username` (a group feed message) the buttons are links to the private chat.
     """
     kb = InlineKeyboardBuilder()
     for venue, play_day, start in starts:
@@ -210,7 +214,7 @@ def notification_keyboard(
         if bot_username is None:
             kb.button(text=text, callback_data=data)
         else:
-            kb.button(text=text, url=start_link(bot_username, data))
+            kb.button(text=text, url=start_link(bot_username, FeedSlotCb(**data.model_dump())))
     kb.adjust(2)
     return kb.as_markup()
 
