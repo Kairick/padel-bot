@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
@@ -387,7 +388,8 @@ class GroupBot(FakeBot):
 FAR_GP = "2026-09-20T20:00:00"  # the booking window reaches this far: horizon for the feed
 
 
-async def test_group_feed_gets_freed_slots_of_nearest_days_with_link_buttons(venues, store):
+async def test_group_feed_gets_freed_slots_of_nearest_days_with_link_buttons(venues, store, caplog):
+    caplog.set_level(logging.INFO, logger="padel_bot.monitoring.poller")
     store.set_feed(-100, "gp", 2, T0 - timedelta(hours=1))
     bot = GroupBot()
     clock = Clock(T0)
@@ -413,6 +415,9 @@ async def test_group_feed_gets_freed_slots_of_nearest_days_with_link_buttons(ven
     assert [(b.text, b.url, b.callback_data) for b in buttons] == [
         ("ср 18:00 · Grand Padel", "https://t.me/padel_test_bot?start=f_20260916_w_1_1800", None)
     ]
+
+    assert "feed 1: gp 2026-09-16 18:00 free, sent" in caplog.messages
+    assert "feed 1: gp 2026-09-18 18:00 free, silent" in caplog.messages
 
     clock.now += STEP
     await poller.run_cycle()

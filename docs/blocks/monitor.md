@@ -32,7 +32,7 @@
 
 ## Notes
 - Quiet hours 23:50–07:50 Batumi; backoff doubles to 1 h when every service fails; honours 429 `Retry-After`.
-- Group feed: a `Feed` matches every start of its club (snapshot over the whole window) but `notifies` only on its nearest play days; freed slots further ahead are remembered silently. Planned by a second `plan_cycle` call on the same responses and poll state, since its ids and matches live in their own tables. Its message has URL buttons (`t.me/<bot>?start=s_…`, username from `bot.me()`).
+- Group feed: a `Feed` matches every start of its club (snapshot over the whole window) but `notifies` only on its nearest play days; freed slots further ahead are remembered silently. Planned by a second `plan_cycle` call on the same responses and poll state, since its ids and matches live in their own tables. Its message has URL buttons (`t.me/<bot>?start=s_…`, username from `bot.me()`). Every feed slot change is logged (`log_feed_changes`: `free, sent` / `free, silent` / `busy` / `back`, or a baseline count) to trace a group post back to the cycles before it.
 - "Freed" = seen busy before and inside the service's known horizon; slots that just entered the booking window and flaps < 30 min are not notified.
 - A club is skipped for the cycle unless all its services answered.
 - Notification is recorded only after a successful send; `TelegramForbiddenError` / "bot was blocked" deletes the chat's subscriptions.

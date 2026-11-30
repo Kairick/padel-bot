@@ -72,6 +72,37 @@ class CycleOutcome:
     notified_chats: int = 0
 
 
+def log_feed_changes(plan: CyclePlan) -> None:
+    """One line per changed feed slot, so a group notification can be traced back later.
+
+    `free` = became free (silently remembered or sent), `busy` = disappeared, `back` = returned
+    within FLAP_TIME or outside the notified days. A re-baseline logs only a count.
+    """
+    for sp in plan.subscriptions:
+        if sp.reset_venues:
+            log.info(
+                "feed %d: baseline %s, %d free slots",
+                sp.subscription.id,
+                ",".join(sorted(sp.reset_venues)),
+                len(sp.insert),
+            )
+            continue
+        for kind, keys in (
+            ("free, sent", sp.send),
+            ("free, silent", sp.insert),
+            ("busy", sp.set_gone),
+            ("back", sp.clear_gone),
+        ):
+            for venue_key, start in keys:
+                log.info(
+                    "feed %d: %s %s %s",
+                    sp.subscription.id,
+                    venue_key,
+                    start.astimezone(TZ).strftime("%Y-%m-%d %H:%M"),
+                    kind,
+                )
+
+
 class Poller:
     def __init__(
         self,
@@ -156,6 +187,7 @@ class Poller:
             )
         )
         self._store.apply_cycle(plan, now, feed_plan)
+        log_feed_changes(feed_plan)
         notified = await self._notify(plan) + await self._notify(feed_plan)
         log.info(
             "monitor: cycle done, %d services, %d failed, %d clubs ok, %d chats notified",
