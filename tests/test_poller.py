@@ -31,14 +31,18 @@ class FakeBot:
     def __init__(self, errors: list[Exception] | None = None) -> None:
         self.errors = errors or []
         self.sent: list[tuple[int, str, object]] = []
+        self.threads: list[int | None] = []  # message_thread_id of each sent message
         self.on_send = None  # called while the message is being sent
 
-    async def send_message(self, chat_id: int, text: str, reply_markup=None) -> None:
+    async def send_message(
+        self, chat_id: int, text: str, message_thread_id=None, reply_markup=None
+    ) -> None:
         if self.errors:
             raise self.errors.pop(0)
         if self.on_send is not None:
             self.on_send()
         self.sent.append((chat_id, text, reply_markup))
+        self.threads.append(message_thread_id)
 
 
 class Clock:
@@ -56,7 +60,9 @@ def store(tmp_path):
     db.close()
 
 
-def make_poller(venues, store, bot=None, client=None, clock=None, sleeps=None, feed_sent=None):
+def make_poller(
+    venues, store, bot=None, client=None, clock=None, sleeps=None, feed_sent=None, thread=None
+):
     sleeps = sleeps if sleeps is not None else []
     feed_sent = feed_sent if feed_sent is not None else []
 
@@ -70,6 +76,7 @@ def make_poller(venues, store, bot=None, client=None, clock=None, sleeps=None, f
         store,
         render=notification_message,
         on_feed_sent=feed_sent.append,
+        feed_thread_id=thread,
         clock=clock or Clock(T0),
         sleep=sleep,
     )
@@ -441,3 +448,20 @@ async def test_group_feed_and_subscriptions_keep_separate_snapshots(venues, stor
     assert (await poller.run_cycle()).notified_chats == 2
     assert sorted(chat for chat, _, _ in bot.sent) == [-100, 7]
     assert feed_sent == [1]  # the private notification isn't a feed one
+
+
+async def test_group_feed_posts_to_its_forum_topic_and_private_chats_stay_plain(venues, store):
+    store.set_feed(-100, "gp", 2, T0 - timedelta(hours=1))
+    store.create(chat_id=7, lang="ru", day=MON, hour_from=16, now=T0 - timedelta(hours=1))
+    bot = GroupBot()
+    clock = Clock(T0)
+    client = FakeClient({"pp1": [slot("2026-09-21T20:00:00")], "gpa-eve": [slot(FAR_GP)]})
+    poller = make_poller(venues, store, bot, client, clock, thread=308)
+    await poller.run_cycle()
+
+    client.data["pp1"].append(slot("2026-09-21T16:00:00"))
+    client.data["gpa-eve"].append(slot("2026-09-15T18:00:00"))
+    clock.now += STEP
+    await poller.run_cycle()
+    threads = {chat: thread for (chat, _, _), thread in zip(bot.sent, bot.threads, strict=True)}
+    assert threads == {-100: 308, 7: None}

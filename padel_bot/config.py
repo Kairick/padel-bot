@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     group_feed_chat_id: int | None = None
     group_feed_venue: str = "grand_padel"
     group_feed_days: Annotated[int, Field(ge=1, le=7)] = 2
+    # Topic of a forum group to post the feed to: the number after "_" in a web.telegram.org
+    # topic link. Unset: the General topic (or the chat itself in a group without topics).
+    group_feed_thread_id: int | None = None
 
     @field_validator("admin_ids", mode="before")
     @classmethod

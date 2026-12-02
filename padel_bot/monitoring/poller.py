@@ -114,6 +114,7 @@ class Poller:
         *,
         render: NotificationRenderer,
         on_feed_sent: Callable[[int], None] = lambda count: None,
+        feed_thread_id: int | None = None,
         jitter_seconds: float = JITTER_SECONDS,
         clock: Callable[[], datetime] = lambda: datetime.now(TZ),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -124,6 +125,7 @@ class Poller:
         self._store = store
         self._render = render
         self._on_feed_sent = on_feed_sent  # number of freed slots posted to a group feed
+        self._feed_thread_id = feed_thread_id  # forum topic of the feed group, None: General
         self._interval = interval_seconds
         self._jitter = jitter_seconds
         self._clock = clock
@@ -231,7 +233,8 @@ class Poller:
             in_group = any(isinstance(sp.subscription, Feed) for sp in live)
             bot_username = (await self._bot.me()).username if in_group else None
             text, markup = self.render(keys, plan, lang, bot_username)
-            if await self._send(chat_id, text, markup):
+            thread_id = self._feed_thread_id if in_group else None
+            if await self._send(chat_id, text, markup, thread_id):
                 self._store.mark_notified(
                     [(sp.subscription, sp.send) for sp in live], self._clock()
                 )
@@ -259,10 +262,14 @@ class Poller:
         today = current_play_day(self._clock())
         return self._render(starts, self._venues, hidden, today, lang, bot_username)
 
-    async def _send(self, chat_id: int, text: str, markup: InlineKeyboardMarkup) -> bool:
+    async def _send(
+        self, chat_id: int, text: str, markup: InlineKeyboardMarkup, thread_id: int | None = None
+    ) -> bool:
         for attempt in range(2):
             try:
-                await self._bot.send_message(chat_id, text, reply_markup=markup)
+                await self._bot.send_message(
+                    chat_id, text, message_thread_id=thread_id, reply_markup=markup
+                )
                 return True
             except TelegramRetryAfter as e:
                 if attempt:

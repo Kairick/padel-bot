@@ -25,7 +25,7 @@
 ## Config
 - `MONITOR_ENABLED` — start the loop (default true; subscription UI stays either way).
 - `MONITOR_INTERVAL_SECONDS` — cycle interval, ≥ 60 (default 600) + up to 60 s jitter.
-- `GROUP_FEED_CHAT_ID`, `GROUP_FEED_VENUE` (default `grand_padel`), `GROUP_FEED_DAYS` (default 2) — the group feed, synced into the store by `main.py` at startup (`set_feed`).
+- `GROUP_FEED_CHAT_ID`, `GROUP_FEED_VENUE` (default `grand_padel`), `GROUP_FEED_DAYS` (default 2) — the group feed, synced into the store by `main.py` at startup (`set_feed`). `GROUP_FEED_THREAD_ID` — forum topic for feed messages, passed to `Poller(feed_thread_id=...)` and sent as `message_thread_id`; unset → General.
 
 ## Tests
 - `tests/test_matcher.py` — freed-slot rule scenarios, group feed days; `tests/test_poller.py` — group feed message and separate snapshots, silent first cycle, resend after failed send, merge per chat, unreachable chat, Retry-After, night sleep, 20-time cap.
