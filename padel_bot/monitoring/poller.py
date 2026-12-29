@@ -4,7 +4,7 @@ notifications."""
 import asyncio
 import logging
 import random
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
@@ -114,7 +114,7 @@ class Poller:
         *,
         render: NotificationRenderer,
         on_feed_sent: Callable[[int], None] = lambda count: None,
-        feed_thread_id: int | None = None,
+        feed_threads: Mapping[int, int | None] | None = None,
         jitter_seconds: float = JITTER_SECONDS,
         clock: Callable[[], datetime] = lambda: datetime.now(TZ),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -125,7 +125,7 @@ class Poller:
         self._store = store
         self._render = render
         self._on_feed_sent = on_feed_sent  # number of freed slots posted to a group feed
-        self._feed_thread_id = feed_thread_id  # forum topic of the feed group, None: General
+        self._feed_threads = feed_threads or {}  # feed group -> its forum topic, None: General
         self._interval = interval_seconds
         self._jitter = jitter_seconds
         self._clock = clock
@@ -233,7 +233,7 @@ class Poller:
             in_group = any(isinstance(sp.subscription, Feed) for sp in live)
             bot_username = (await self._bot.me()).username if in_group else None
             text, markup = self.render(keys, plan, lang, bot_username)
-            thread_id = self._feed_thread_id if in_group else None
+            thread_id = self._feed_threads.get(chat_id) if in_group else None
             if await self._send(chat_id, text, markup, thread_id):
                 self._store.mark_notified(
                     [(sp.subscription, sp.send) for sp in live], self._clock()

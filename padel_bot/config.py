@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # Topic of a forum group to post the feed to: the number after "_" in a web.telegram.org
     # topic link. Unset: the General topic (or the chat itself in a group without topics).
     group_feed_thread_id: int | None = None
+    # More groups with the same feed, comma separated: chat id, "_" and a topic id if needed, as
+    # in a web.telegram.org link: GROUP_FEED_EXTRA_CHATS=-100123,-100456_308
+    group_feed_extra_chats: Annotated[dict[int, int | None], NoDecode] = {}
 
     @field_validator("admin_ids", mode="before")
     @classmethod
@@ -43,6 +46,28 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return [int(part) for part in value.replace(" ", "").split(",") if part]
         return value
+
+    @field_validator("group_feed_extra_chats", mode="before")
+    @classmethod
+    def _split_extra_chats(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        chats: dict[int, int | None] = {}
+        for part in value.replace(" ", "").split(","):
+            if part:
+                chat_id, _, thread_id = part.partition("_")
+                chats[int(chat_id)] = int(thread_id) if thread_id else None
+        if any(chat_id >= 0 for chat_id in chats):
+            raise ValueError("chat ids of groups are negative")
+        return chats
+
+    @property
+    def group_feeds(self) -> dict[int, int | None]:
+        """Every group that gets the feed, with its forum topic (None: General)."""
+        feeds = dict(self.group_feed_extra_chats)
+        if self.group_feed_chat_id is not None:
+            feeds[self.group_feed_chat_id] = self.group_feed_thread_id
+        return feeds
 
 
 class VenuesFile(BaseModel):

@@ -9,7 +9,7 @@
 - Constants `FIRST_HOUR`, `LAST_HOUR`, `LAST_END_HOUR`, `MAX_HOURS`, `LEAD_TIME`; `slot_start`, `nearest_day`.
 - Card toggle rules (pure, used by watch-ui buttons): `toggle_kind`, `toggle_length` (1–3 h, ending by 02:00), `toggle_club` (any → each club → any), `toggle_courts` (1 ↔ 2).
 - `SubscriptionStore` CRUD: `create` (limit 5, unique), `update`, `get`, `list_for_chat`, `delete`, `delete_chat`, `set_lang`, `count_for_chat`.
-- Feeds: `set_feed(chat_id | None, venue_key, days)` (keeps an unchanged feed, re-baselines a changed one), `feeds`.
+- Feeds: `set_feeds(chat_ids, venue_key, days)` (one feed per group; keeps unchanged ones, re-baselines changed ones, deletes the rest), `feeds`.
 - Polling side: `all`, `has_subscriptions`, `has_watches`, `known_matches`, `known_feed_matches`, `poll_state`, `apply_cycle(plan, now, feed_plan)`, `mark_notified`, `is_unchanged` (both take any `Watch`), `cleanup`.
 - Errors: `SubscriptionLimitError`, `DuplicateSubscriptionError(existing_id)`.
 

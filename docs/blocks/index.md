@@ -3,7 +3,7 @@
 Built at commit `f8ab2cf` on 2026-10-05, updated at `c3fcf34` on 2026-11-04. Working tree was clean.
 Update with `/repo-blocks update`.
 
-Telegram bot that shows free padel courts in two Batumi clubs (Reservio) and gives booking links that open a pre-filled draft order; users can subscribe to a day/hour and get notified when a booked court is freed; one group can get every freed Grand Padel court for today and tomorrow (group feed). One Python 3.14 process (aiogram long polling + an asyncio monitor task) with one SQLite file, deployed as a single Fly.io machine. Small repo (~2.9k source lines): all source was read.
+Telegram bot that shows free padel courts in two Batumi clubs (Reservio) and gives booking links that open a pre-filled draft order; users can subscribe to a day/hour and get notified when a booked court is freed; configured groups can get every freed Grand Padel court for today and tomorrow (group feed). One Python 3.14 process (aiogram long polling + an asyncio monitor task) with one SQLite file, deployed as a single Fly.io machine. Small repo (~2.9k source lines): all source was read.
 
 ## Blocks
 | Block | Purpose | Code |

@@ -208,33 +208,42 @@ def test_cleanup(store):
     assert [s.id for s in store.all()] == [weekly.id]
 
 
-def test_set_feed_keeps_unchanged_and_rebaselines_changed(store):
-    feed = store.set_feed(-100, "gp", 2, NOW)
-    assert feed is not None and store.feeds() == [feed]
+def test_set_feeds_keeps_unchanged_and_rebaselines_changed(store):
+    [feed] = store.set_feeds([-100], "gp", 2, NOW)
+    assert store.feeds() == [feed]
     assert store.has_watches() and not store.has_subscriptions()
 
     store.apply_cycle(cycle(SubscriptionPlan(feed, insert=[("gp", START)])), NOW)
     assert store.known_feed_matches() == {feed.id: {("gp", START): KnownMatch(None, None)}}
     assert store.known_matches() == {}
 
-    assert store.set_feed(-100, "gp", 2, LATER) == feed  # restart with the same config
+    assert store.set_feeds([-100], "gp", 2, LATER) == [feed]  # restart with the same config
     assert store.is_unchanged(feed)
 
-    changed = store.set_feed(-100, "gp", 1, LATER)
-    assert changed is not None and changed.changed_at == LATER and changed.id == feed.id
+    [changed] = store.set_feeds([-100], "gp", 1, LATER)
+    assert changed.changed_at == LATER and changed.id == feed.id
     assert not store.is_unchanged(feed)
 
-    other = store.set_feed(-200, "gp", 1, LATER)
-    assert other is not None and store.feeds() == [other]
+    [other] = store.set_feeds([-200], "gp", 1, LATER)
+    assert store.feeds() == [other]
     assert store.known_feed_matches() == {}  # cascade
 
-    assert store.set_feed(None, "gp", 1, LATER) is None
+    assert store.set_feeds([], "gp", 1, LATER) == []
     assert store.feeds() == [] and not store.has_watches()
 
 
+def test_set_feeds_adding_a_group_keeps_the_other_snapshot(store):
+    [first] = store.set_feeds([-100], "gp", 2, NOW)
+    store.mark_notified([(first, [("gp", START)])], NOW)
+
+    feeds = store.set_feeds([-200, -100], "gp", 2, LATER)
+    assert feeds[0] == first
+    assert [f.chat_id for f in feeds] == [-100, -200]
+    assert store.known_feed_matches() == {first.id: {("gp", START): KnownMatch(NOW, None)}}
+
+
 def test_feed_mark_notified_and_cleanup(store):
-    feed = store.set_feed(-100, "gp", 2, NOW)
-    assert feed is not None
+    [feed] = store.set_feeds([-100], "gp", 2, NOW)
     store.mark_notified([(feed, [("gp", START)])], NOW)
     assert store.known_feed_matches() == {feed.id: {("gp", START): KnownMatch(NOW, None)}}
 

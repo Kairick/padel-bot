@@ -240,30 +240,30 @@ class SubscriptionStore:
     # Group feeds
 
     def feeds(self) -> list[Feed]:
-        rows = self._db.execute("SELECT id, chat_id, venue_key, days, changed_at FROM feeds")
+        rows = self._db.execute(
+            "SELECT id, chat_id, venue_key, days, changed_at FROM feeds ORDER BY id"
+        )
         return [_feed(row) for row in rows]
 
-    def set_feed(
-        self, chat_id: int | None, venue_key: str, days: int, now: datetime | None = None
-    ) -> Feed | None:
-        """Make the stored feed match the config: one group, or none when `chat_id` is None.
+    def set_feeds(
+        self, chat_ids: Collection[int], venue_key: str, days: int, now: datetime | None = None
+    ) -> list[Feed]:
+        """Make the stored feeds match the config: one per group in `chat_ids`, no others.
 
-        An unchanged config keeps the feed and its snapshot; a changed one re-baselines it.
+        An unchanged feed keeps its snapshot; a new or changed one starts from a baseline.
         """
         now = now or datetime.now(TZ)
         with self._db:
-            if chat_id is None:
-                self._db.execute("DELETE FROM feeds")
-                return None
-            self._db.execute("DELETE FROM feeds WHERE chat_id <> ?", (chat_id,))
-            self._db.execute(
+            marks = ", ".join("?" * len(chat_ids))
+            self._db.execute(f"DELETE FROM feeds WHERE chat_id NOT IN ({marks})", tuple(chat_ids))
+            self._db.executemany(
                 "INSERT INTO feeds (chat_id, venue_key, days, changed_at) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT (chat_id) DO UPDATE SET venue_key = excluded.venue_key, "
                 "days = excluded.days, changed_at = excluded.changed_at "
                 "WHERE venue_key <> excluded.venue_key OR days <> excluded.days",
-                (chat_id, venue_key, days, ts(now)),
+                [(chat_id, venue_key, days, ts(now)) for chat_id in chat_ids],
             )
-        return self.feeds()[0]
+        return self.feeds()
 
     def set_lang(self, chat_id: int, lang: Lang) -> None:
         # Doesn't touch changed_at: a language switch must not re-baseline matches.

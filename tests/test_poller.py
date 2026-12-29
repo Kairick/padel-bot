@@ -61,7 +61,7 @@ def store(tmp_path):
 
 
 def make_poller(
-    venues, store, bot=None, client=None, clock=None, sleeps=None, feed_sent=None, thread=None
+    venues, store, bot=None, client=None, clock=None, sleeps=None, feed_sent=None, threads=None
 ):
     sleeps = sleeps if sleeps is not None else []
     feed_sent = feed_sent if feed_sent is not None else []
@@ -76,7 +76,7 @@ def make_poller(
         store,
         render=notification_message,
         on_feed_sent=feed_sent.append,
-        feed_thread_id=thread,
+        feed_threads=threads,
         clock=clock or Clock(T0),
         sleep=sleep,
     )
@@ -397,7 +397,7 @@ FAR_GP = "2026-09-20T20:00:00"  # the booking window reaches this far: horizon f
 
 async def test_group_feed_gets_freed_slots_of_nearest_days_with_link_buttons(venues, store, caplog):
     caplog.set_level(logging.INFO, logger="padel_bot.monitoring.poller")
-    store.set_feed(-100, "gp", 2, T0 - timedelta(hours=1))
+    store.set_feeds([-100], "gp", 2, T0 - timedelta(hours=1))
     bot = GroupBot()
     clock = Clock(T0)
     today, tomorrow, later = "2026-09-15T18:00:00", "2026-09-16T18:00:00", "2026-09-18T18:00:00"
@@ -433,7 +433,7 @@ async def test_group_feed_gets_freed_slots_of_nearest_days_with_link_buttons(ven
 
 
 async def test_group_feed_and_subscriptions_keep_separate_snapshots(venues, store):
-    store.set_feed(-100, "gp", 2, T0 - timedelta(hours=1))
+    store.set_feeds([-100], "gp", 2, T0 - timedelta(hours=1))
     store.create(chat_id=7, lang="ru", day=MON, hour_from=16, now=T0 - timedelta(hours=1))
     bot = GroupBot()
     clock = Clock(T0)
@@ -451,12 +451,12 @@ async def test_group_feed_and_subscriptions_keep_separate_snapshots(venues, stor
 
 
 async def test_group_feed_posts_to_its_forum_topic_and_private_chats_stay_plain(venues, store):
-    store.set_feed(-100, "gp", 2, T0 - timedelta(hours=1))
+    store.set_feeds([-100], "gp", 2, T0 - timedelta(hours=1))
     store.create(chat_id=7, lang="ru", day=MON, hour_from=16, now=T0 - timedelta(hours=1))
     bot = GroupBot()
     clock = Clock(T0)
     client = FakeClient({"pp1": [slot("2026-09-21T20:00:00")], "gpa-eve": [slot(FAR_GP)]})
-    poller = make_poller(venues, store, bot, client, clock, thread=308)
+    poller = make_poller(venues, store, bot, client, clock, threads={-100: 308})
     await poller.run_cycle()
 
     client.data["pp1"].append(slot("2026-09-21T16:00:00"))
@@ -465,3 +465,25 @@ async def test_group_feed_posts_to_its_forum_topic_and_private_chats_stay_plain(
     await poller.run_cycle()
     threads = {chat: thread for (chat, _, _), thread in zip(bot.sent, bot.threads, strict=True)}
     assert threads == {-100: 308, 7: None}
+
+
+async def test_every_feed_group_gets_the_slot_in_its_own_topic(venues, store):
+    """A group added later starts from a silent baseline and doesn't disturb the first one."""
+    store.set_feeds([-100], "gp", 2, T0 - timedelta(hours=1))
+    bot = GroupBot()
+    clock = Clock(T0)
+    client = FakeClient({"gpa-eve": [slot("2026-09-15T18:00:00"), slot(FAR_GP)]})
+    poller = make_poller(venues, store, bot, client, clock, threads={-100: 308, -200: None})
+    await poller.run_cycle()
+
+    clock.now += STEP
+    store.set_feeds([-100, -200], "gp", 2, clock.now - timedelta(minutes=1))
+    await poller.run_cycle()
+    assert bot.sent == []
+
+    client.data["gpa-eve"].append(slot("2026-09-16T18:00:00"))
+    clock.now += STEP
+    assert (await poller.run_cycle()).notified_chats == 2
+    threads = {chat: thread for (chat, _, _), thread in zip(bot.sent, bot.threads, strict=True)}
+    assert threads == {-100: 308, -200: None}
+    assert bot.sent[0][1] == bot.sent[1][1]

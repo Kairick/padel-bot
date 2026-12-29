@@ -137,8 +137,8 @@ async def main() -> None:
     subscriptions = SubscriptionStore(db)
     if settings.group_feed_venue not in {v.key for v in venues}:
         raise ValueError(f"GROUP_FEED_VENUE: no club {settings.group_feed_venue!r} in venues")
-    subscriptions.set_feed(
-        settings.group_feed_chat_id, settings.group_feed_venue, settings.group_feed_days
+    subscriptions.set_feeds(
+        settings.group_feeds, settings.group_feed_venue, settings.group_feed_days
     )
     dp = build_dispatcher(stats)
     admin_ids = frozenset(settings.admin_ids)
@@ -156,7 +156,7 @@ async def main() -> None:
                 settings.monitor_interval_seconds,
                 render=notification_message,
                 on_feed_sent=lambda count: stats.track_event("feed_sent", count=count),
-                feed_thread_id=settings.group_feed_thread_id,
+                feed_threads=settings.group_feeds,
             )
             monitor = asyncio.create_task(poller.run(), name="monitor")
         polling = dp.start_polling(
